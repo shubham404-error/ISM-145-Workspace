@@ -18,6 +18,12 @@ const industries={
   "Communication Equipment": "https://pitchbook.atlassian.net/wiki/spaces/PBECM/pages/3522592961/Communication+Equipment",
   "Computer Hardware": "https://pitchbook.atlassian.net/wiki/spaces/PBECM/pages/3522593150/Computer+Hardware",
   "Consumer Electronics": "https://pitchbook.atlassian.net/wiki/spaces/PBECM/pages/3522593087/Consumer+Electronics",
+  "Semiconductor Equipment & Materials": "https://pitchbook.atlassian.net/wiki/spaces/PBECM/pages/3522592964/Semiconductor+Equipment+Materials",
+  "Airlines": "https://pitchbook.atlassian.net/wiki/spaces/PBECM/pages/3719430268/Airlines",
+  "Real Estate - Diversified": "https://pitchbook.atlassian.net/wiki/spaces/PBECM/pages/3522593344/Real+Estate+-+Diversified",
+  "Real Estate - Development": "https://pitchbook.atlassian.net/wiki/spaces/PBECM/pages/3522596190/Real+Estate+-+Development",
+  "Residential Construction": "https://pitchbook.atlassian.net/wiki/spaces/PBECM/pages/3522593316/Residential+Construction",
+  "Airports & Air Services": "https://pitchbook.atlassian.net/wiki/spaces/PBECM/pages/3522592892/Airports+Air+Services",
   "Utilities - Regulated Water": "https://pitchbook.atlassian.net/wiki/spaces/PBECM/pages/3522593051/Utilities+-+Regulated+Water",
   "Scientific & Technical Instruments": "https://pitchbook.atlassian.net/wiki/spaces/PBECM/pages/3522593203/Scientific+Technical+Instruments"
 };
