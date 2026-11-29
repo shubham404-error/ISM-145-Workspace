@@ -69,3 +69,13 @@
 #udcp-qc-list strong { margin-right:.45rem; color:#815200; }
 #udcp-qc-list small { display:block; color:#52677a; }
 .udcp-scroll [data-field]:focus { outline:2px solid #087f8c; outline-offset:1px; }
+
+.udcp-point-label{display:flex;align-items:flex-start;gap:.35rem}
+.udcp-point-label .udcp-row-select{flex:1;min-width:0}
+.udcp-point-info{flex:none;display:grid;place-items:center;width:1.4rem;height:1.4rem;border:1px solid #b7d3df;border-radius:50%;background:#fff;color:#17617a;font:700 .82rem Georgia,serif;cursor:pointer}
+.udcp-point-info:hover,.udcp-point-info:focus-visible{background:#e2f2f5;border-color:#17617a}
+.udcp-info-dialog{width:min(34rem,calc(100% - 2rem));max-height:calc(100% - 2rem);overflow:auto}
+.udcp-info-dialog h2{padding-right:2rem}
+.udcp-info-dialog dt{font-weight:700;margin-top:.75rem}
+.udcp-info-dialog dd{margin:.25rem 0 0;overflow-wrap:anywhere}
+.udcp-info-close{float:right;border:0;border-radius:.35rem;background:#edf4f7;color:#15354a;font-size:1.4rem;cursor:pointer}

@@ -20,12 +20,29 @@ window.ISM_UDCP = {
       return '<option value=""></option>'+options.map(option => `<option value="${esc(option)}"${option===current?' selected':''}>${esc(option)}</option>`).join('');
     }
     function editor(key, label, type, value) {
+      if (key==='unit' && Array.isArray(type) && value && !type.includes(String(value))) type=[...type,String(value)];
       const props=`data-field="${esc(key)}" aria-label="${esc(label)}"`;
       return Array.isArray(type)
         ? `<select ${props}>${optionList(type,String(value??''))}</select>`
         : `<input ${props} type="${type}" value="${esc(value)}"${type==='number'?' min="0" step="1"':''}>`;
     }
     const definition = row => dictionary.find(point => point.industry===active.document.industry_name && point.data_point_id===row.point);
+    function showPointInfo(row) {
+      const point=row && definition(row);
+      if(!point)return;
+      const dialog=root.querySelector('[data-point-info]');
+      const fields=[
+        ['Definition',point.data_point_definition],
+        ['Data type',point.data_type],
+        ['Units',choices(point.unit).join(', ')],
+        ['Keywords',choices(point.keywords).join(', ')]
+      ];
+      dialog.innerHTML='<form method="dialog"><button class="udcp-info-close" aria-label="Close datapoint information" autofocus>×</button>'+
+        '<h2 id="udcp-point-info-title">'+esc(point.data_point_name)+'</h2><dl>'+
+        fields.filter(([,value])=>value).map(([label,value])=>'<dt>'+label+'</dt><dd>'+esc(value)+'</dd>').join('')+
+        '</dl></form>';
+      dialog.showModal();
+    }
     const rowLabel = row => row.depth
       ? row.aor ?? row.name ?? ''
       : row.aor || definition(row)?.data_point_name || row.point;
@@ -289,7 +306,7 @@ window.ISM_UDCP = {
         <button class="btn ghost" data-action="compact">${compact?'Show attributes':'Hide attributes'}</button><button class="btn ghost" data-action="remove-row"${picked?'':' disabled'}>Remove row</button><button class="btn ghost" data-action="segment"${!segmentParents(picked).length?' disabled':''}>+ Add segment</button><button class="btn" data-action="metric"${pointOptions.length?'':' disabled'}>+ Add metric</button></div></div>
         ${data.metrics.length?`<div class="udcp-scroll"><table class="udcp-metrics"><thead><tr><th class="udcp-pin" scope="col">Master</th><th class="udcp-pin" scope="col">Data Point / MSID</th>${compact?'':attributes.map(([,label])=>`<th scope="col">${label}</th>`).join('')}${data.periods.map((p,i)=>`<th scope="col" data-value-period="${esc(p.id)}">${esc(periodLabel(p)||'Period '+(i+1))}</th>`).join('')}</tr></thead><tbody>${data.metrics.map(row=>{
           const point=definition(row);
-          return `<tr data-row="${esc(row.id)}" class="${row.id===selected?'udcp-selected':''}"><td><input type="checkbox" aria-label="Master row" disabled${row.depth===0?' checked':''}></td><th scope="row"><button type="button" class="udcp-row-select" style="--depth:${Number(row.depth)||0}" data-action="select"><strong>${esc(point?.data_point_name||row.point)}</strong><small>${esc(row.depth?row.segmentType+' · '+row.point:row.point)}</small></button></th>${compact?'':attributes.map(([key,label])=>`<td>${key==='frequency'&&row.depth===0?'<span aria-label="Frequency does not apply to master rows">—</span>':editor(key,label+' for '+(rowLabel(row)||row.point),key==='aor'?'text':choices(point?.[attributeKeys[key]]),(key==='aor' && row.depth ? rowLabel(row) : row[key]))}</td>`).join('')}${data.periods.map((p,i)=>`<td>${editor('value:'+p.id,'Value for period '+(i+1),'text',row.values[p.id])}</td>`).join('')}</tr>`;
+          return `<tr data-row="${esc(row.id)}" class="${row.id===selected?'udcp-selected':''}"><td><input type="checkbox" aria-label="Master row" disabled${row.depth===0?' checked':''}></td><th scope="row"><div class="udcp-point-label"><button type="button" class="udcp-row-select" style="--depth:${Number(row.depth)||0}" data-action="select"><strong>${esc(point?.data_point_name||row.point)}</strong><small>${esc(row.depth?row.segmentType+' · '+row.point:row.point)}</small></button>${point?.data_point_definition || point?.data_type || point?.keywords ? `<button type="button" class="udcp-point-info" data-action="point-info" aria-haspopup="dialog" aria-label="Information about ${esc(point.data_point_name)}">i</button>` : ''}</div></th>${compact?'':attributes.map(([key,label])=>`<td>${key==='frequency'&&row.depth===0?'<span aria-label="Frequency does not apply to master rows">—</span>':editor(key,label+' for '+(rowLabel(row)||row.point),key==='aor'?'text':choices(point?.[attributeKeys[key]]),(key==='aor' && row.depth ? rowLabel(row) : row[key]))}</td>`).join('')}${data.periods.map((p,i)=>`<td>${editor('value:'+p.id,'Value for period '+(i+1),'text',row.values[p.id])}</td>`).join('')}</tr>`;
         }).join('')}</tbody></table></div>`:`<p class="udcp-empty">${pointOptions.length?'Add a metric from the industry dictionary.':'No dictionary entries are available for this industry.'}</p>`}
         </section>
         <footer class="udcp-qc">
@@ -297,7 +314,7 @@ window.ISM_UDCP = {
           <button type="button" class="udcp-qc-toggle" data-action="qc-toggle" aria-controls="udcp-qc-list" aria-expanded="${qcOpen}">
             <span class="udcp-qc-count" aria-live="polite"></span><span class="udcp-qc-chevron" aria-hidden="true"></span>
           </button>
-        </footer><dialog class="udcp-dialog" data-editor></dialog>`;
+        </footer><dialog class="udcp-dialog" data-editor></dialog><dialog class="udcp-dialog udcp-info-dialog" data-point-info aria-labelledby="udcp-point-info-title"></dialog>`;
       refreshQualityChecks();
       refreshCollectionStatus();
       root.querySelectorAll('.udcp-scroll').forEach((el,i)=>{if(scrollers[i])[el.scrollLeft,el.scrollTop]=scrollers[i];});
@@ -368,6 +385,11 @@ window.ISM_UDCP = {
       if(action==='qc-target'){focusWarning(button);return;}
       if(action==='back'){navigate('dashboard');return;}
       if(action==='cancel'){root.querySelector('[data-editor]').close();return;}
+      if(action==='point-info'){
+        const id=button.closest('[data-row]').dataset.row;
+        showPointInfo(data.metrics.find(row=>row.id===id));
+        return;
+      }
       if(action==='select'){selected=button.closest('[data-row]').dataset.row;
         root.querySelectorAll('[data-row]').forEach(row=>row.classList.toggle('udcp-selected',row.dataset.row===selected));
         root.querySelector('[data-action="remove-row"]').disabled=false;

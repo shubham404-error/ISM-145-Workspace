@@ -18,6 +18,7 @@ const industries={
   "Communication Equipment": "https://pitchbook.atlassian.net/wiki/spaces/PBECM/pages/3522592961/Communication+Equipment",
   "Computer Hardware": "https://pitchbook.atlassian.net/wiki/spaces/PBECM/pages/3522593150/Computer+Hardware",
   "Consumer Electronics": "https://pitchbook.atlassian.net/wiki/spaces/PBECM/pages/3522593087/Consumer+Electronics",
+  "Utilities - Regulated Water": "https://pitchbook.atlassian.net/wiki/spaces/PBECM/pages/3522593051/Utilities+-+Regulated+Water",
   "Scientific & Technical Instruments": "https://pitchbook.atlassian.net/wiki/spaces/PBECM/pages/3522593203/Scientific+Technical+Instruments"
 };
 const fallback="https://pitchbook.atlassian.net/wiki/spaces/PBECM/pages/3522592894/Table+Of+Contents+-+ISM+145";
