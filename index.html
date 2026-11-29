@@ -168,6 +168,8 @@ body{background:#f5f7fb}
   .practice-counts dt { font-size:.68rem; overflow-wrap:anywhere; }
 }
 </style><style>
+.unified-queue .unified-counts{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media(max-width:560px){.unified-queue .unified-counts{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .unified-queue .queue-filters{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 12px}
 #queueSearch{width:min(100%,22rem)}#queueStatus{width:auto}
 .queue-table table{min-width:43rem}.queue-table thead th{white-space:nowrap}
@@ -182,6 +184,12 @@ body{background:#f5f7fb}
   <div class="panel-head"><div><h2 id="assignedQueueHeading">Assigned queue</h2><p class="muted" id="assignedQueueCount" aria-live="polite"></p></div>
     <form id="practiceClaim" class="toolbar"><input id="practiceDocId" class="field" placeholder="Document ID" aria-label="Practice document ID" required><button class="btn ghost" type="submit">Add to practice</button></form>
   </div>
+  <dl class="practice-counts unified-counts" aria-label="Assigned queue counts">
+    <div><dt>Total files</dt><dd id="queueCountTotal">0</dd></div>
+    <div><dt>In progress</dt><dd id="queueCountProgress">0</dd></div>
+    <div><dt>Completed</dt><dd id="queueCountCompleted">0</dd></div>
+    <div><dt>Query raised</dt><dd id="queueCountQuery">0</dd></div>
+  </dl>
   <div class="queue-filters">
     <input class="field" id="queueSearch" type="search" placeholder="Search Doc ID, company or industry" aria-label="Search assigned queue">
     <select class="field" id="queueStatus" aria-label="Filter by status"><option value="">All statuses</option><option value="in progress">In progress</option><option value="completed">Completed</option><option value="audited">Audited</option><option value="query raised">Query raised</option><option value="junk">Junk</option></select>
@@ -711,6 +719,12 @@ function renderAssignedQueue(){
   if(!items.has(d.doc_id))items.set(d.doc_id,{...d,copies:[]});
   items.get(d.doc_id).copies.push({scope:'practice',status:d.status||'in progress',rows:d.row_count??0});
  }
+ const counts={Total:items.size,Progress:0,Completed:0,Query:0};
+ for(const item of items.values()){
+  const key={'in progress':'Progress',completed:'Completed','query raised':'Query'}[item.copies[0].status];
+  if(key)counts[key]++;
+ }
+ for(const [key,value] of Object.entries(counts))$('queueCount'+key).textContent=value;
  const search=$('queueSearch').value.trim().toLowerCase(),status=$('queueStatus').value;
  const visible=[...items.values()].filter(d=>[d.doc_id,d.company_name,d.industry_name].join(' ').toLowerCase().includes(search)&&(!status||d.copies.some(c=>c.status===status)));
  $('assignedQueueCount').textContent=visible.length+' of '+items.size+' documents';
