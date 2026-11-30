@@ -999,15 +999,16 @@ $('sampleRows').onclick=async event=>{
  renderDocumentSample();
  try{
   if(!doc.assigned_to_me){
-   const result=await api('self-assign',{method:'POST',body:JSON.stringify({doc_id:doc.doc_id})});
+   await window.ISM_SUPABASE.practice('claim',{doc_id:doc.doc_id});
    doc.assigned_to_me=true;
-   doc.collection_status=result.document.collection_status;
-   if(!docs.some(d=>d.doc_id===doc.doc_id))docs.push(result.document);
+   doc.collection_scope='practice';
+   doc.collection_status='in progress';
+   practiceDocuments=practiceDocuments.filter(item=>item.doc_id!==doc.doc_id);
+   practiceDocuments.push({...doc,status:'in progress',row_count:0});
    page('dashboard');
    return;
   }
-  const assigned=docs.find(d=>d.doc_id===doc.doc_id)??doc;
-  await openUdcpCollection(doc.doc_id,queueCopy(assigned,practiceDocuments.find(d=>d.doc_id===doc.doc_id)).scope);
+  await openUdcpCollection(doc.doc_id,doc.collection_scope||'production');
  }catch(error){toast(error.message);await loadDocumentSample();}
  finally{sampleBusy=false;renderDocumentSample();}
 };
@@ -1084,8 +1085,8 @@ const udcpView=window.ISM_UDCP.create({
  request:window.ISM_SUPABASE.udcp,dictionary:D,currencies:C,escape:E,
  navigate:page,annotationUrl,notify:toast,excel:M,
  onStatusSaved:(id,scope,status,rowCount)=>{
-  const document=scope==='production'?docs.find(d=>d.doc_id===id):null;
-  if(document){document.collection_status=status;document.row_count=rowCount;}
+  const document=(scope==='practice'?practiceDocuments:docs).find(d=>d.doc_id===id);
+  if(document){document[scope==='practice'?'status':'collection_status']=status;document.row_count=rowCount;}
  },
  methodologyUrl:industry=>window.ISM_METHODOLOGY.industryUrl(industry),
  draftOwner:()=>profile()?.analyst_name||'',
