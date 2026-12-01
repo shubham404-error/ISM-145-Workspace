@@ -31,9 +31,14 @@
     const points=new Map(dictionary.filter(p=>p.industry===doc.industry_name).map(p=>[p.data_point_id,p]));
     const currencyCodes=new Set(currencies.map(c=>c.id));
     const periods=new Map(), metrics=new Map(), labels=new Map();
-    input.forEach((source,index)=>{
+    const matching=input.map((source,index)=>({source,index})).filter(({source})=>clean(Object.values(source)[1])===String(doc.doc_id));
+    if(!matching.length){
+      const ids=[...new Set(input.map(source=>clean(Object.values(source)[1])).filter(Boolean))];
+      throw Error('This file has no rows for open Doc ID '+doc.doc_id+'. Doc IDs in the file: '+(ids.slice(0,8).join(', ')||'none')+(ids.length>8?'…':'')+'.');
+    }
+    matching.forEach(({source,index})=>{
       const [cid,docId,endRaw,fiscalRaw,number,report,type,lengthRaw,lengthType,name,point,aor,parentAor,master,segmentType,value,magnitude,unit,currency,frequency,valueType]=Object.values(source).map(clean);
-      const fail=message=>{throw Error('Data row '+(index+1)+': '+message);};
+      const fail=message=>{throw Error('Spreadsheet row '+(index+2)+' (Doc ID '+docId+'): '+message);};
       if(docId!==String(doc.doc_id)||cid!==String(doc.company_id))fail('CID or Doc ID does not match the open document.');
       const definition=points.get(point);
       const normalizeName=s=>s.toLowerCase().replace(/\s+/g,' ');
@@ -53,7 +58,8 @@
       const isMaster=/^(yes|true)$/i.test(master);
       if(!isMaster&&!/^(no|false)$/i.test(master))fail('Master must be Yes or No.');
       if(isMaster&&(parentAor||segmentType||frequency))fail('Leave Parent AOR, Segment Type and Frequency blank on Master rows.');
-      if(!isMaster&&(!aor||!parentAor||!segmentType))fail('Segment rows need AOR, Parent AOR and Segment Type.');
+      if(!isMaster&&(!aor||!segmentType))fail('Segment rows need AOR and Segment Type.');
+      if(!isMaster&&!parentAor)fail('Parent AOR is blank. Add a Master row for this MSID with a blank Value if no total is reported, then use its AOR or datapoint name here.');
       const key=JSON.stringify([point,isMaster,aor,parentAor,segmentType]);
       if(!metrics.has(key)){
         const row={id:crypto.randomUUID(),point,aor,segmentType,magnitude,unit,frequency,valueType,values:{},parent:null,depth:isMaster?0:null};
@@ -93,7 +99,7 @@
     if(ordered.length!==metrics.size)throw Error('Segment hierarchy contains a circular parent reference.');
     const result={periods:[...periods.values()],metrics:ordered};
     if(new TextEncoder().encode(JSON.stringify({...result,status:'in progress'})).length>900000)throw Error('The imported collection exceeds the save size limit.');
-    return result;
+    return {...result,matchedRows:matching.length};
   }
 
 
@@ -306,6 +312,11 @@ window.ISM_UDCP = {
       refreshQualityChecks();
       scheduleSave();
     }
+    async function persistCollection(content){
+      const result=await request('save',{scope:active.scope,doc_id:active.document.doc_id,revision,content});
+      if(!Number.isInteger(result.revision)||result.revision!==revision+1)throw Error('Save was not confirmed');
+      return result.revision;
+    }
     async function saveLatest(){
       clearTimeout(saveTimer);
       if(!dirty||saving||busy)return;
@@ -318,9 +329,7 @@ window.ISM_UDCP = {
       saving=true;
       status('saving');
       try{
-        const result=await request('save',{scope:active.scope,doc_id:active.document.doc_id,revision,content});
-        if(!Number.isInteger(result.revision)||result.revision!==revision+1)throw Error('Save was not confirmed');
-        revision=result.revision;
+        revision=await persistCollection(content);
         onStatusSaved(active.document.doc_id,active.scope,content.status||'in progress',content.metrics.length);
         dirty=version!==editVersion;
         if(dirty){
@@ -342,7 +351,7 @@ window.ISM_UDCP = {
     function showExcelImport(){
       const dialog=root.querySelector('[data-editor]');
       dialog.innerHTML=`<h2>Upload Excel collection</h2>
-        <p>Use the Collection sheet from the UDCP template as the first worksheet. Upload XLSX or CSV up to 5 MB.</p>
+        <p>Use the Collection sheet from the UDCP template as the first worksheet. Upload XLSX or CSV up to 5 MB. Only rows for the open Doc ID are imported.</p>
         <details><summary>Required column order</summary><p>${importColumns.join(' · ')}</p></details>
         <label>Collection file<input type="file" accept=".xlsx,.csv" data-import-file></label>
         <p data-import-error role="status"></p>
@@ -365,14 +374,16 @@ window.ISM_UDCP = {
         try{
           if(file.size>5000000)throw Error('Maximum file size is 5 MB.');
           let rows;
-          if(/\\.xlsx$/i.test(file.name))rows=await intake.xlsx(file,true);
-          else if(/\\.csv$/i.test(file.name))rows=intake.csv(await file.text(),true);
+          if(/\.xlsx$/i.test(file.name))rows=await intake.xlsx(file,true);
+          else if(/\.csv$/i.test(file.name))rows=intake.csv(await file.text(),true);
           else throw Error('Choose an XLSX or CSV file.');
           if(!dialog.open||!fileInput.isConnected||active!==collection||data!==draft||editVersion!==version)return;
-          const imported=prepareExcelImport(rows,active.document,dictionary,currencies);
+          const {matchedRows,...imported}=prepareExcelImport(rows,active.document,dictionary,currencies);
           candidate={imported,version,collection,draft};
           const existing=data.metrics.length||data.periods.length;
-          feedback.textContent=rows.length+' data rows, '+imported.periods.length+' reporting periods, '+imported.metrics.length+' metric and segment rows.';
+          const skipped=rows.length-matchedRows;
+          feedback.textContent=matchedRows+' data rows for Doc ID '+active.document.doc_id+', '+imported.periods.length+' reporting periods, '+imported.metrics.length+' metric and segment rows.'+
+            (skipped?' '+skipped+' rows for other documents will be skipped.':'');
           preview.innerHTML=(existing?'<p>Applying replaces the reporting periods and metric rows in this collection.</p>':'')+
             '<p>First '+Math.min(8,imported.metrics.length)+' metric rows</p><ul>'+
             imported.metrics.slice(0,8).map(row=>'<li>'+esc(definition(row)?.data_point_name||row.point)+(row.aor?' · '+esc(row.aor):'')+'</li>').join('')+'</ul>';
@@ -381,17 +392,39 @@ window.ISM_UDCP = {
         }catch(error){feedback.textContent=error.message;}
         finally{fileInput.disabled=false;}
       };
-      apply.onclick=()=>{
+      const cancel=dialog.querySelector('[data-action="cancel"]');
+      dialog.oncancel=event=>{if(saving)event.preventDefault();};
+      apply.onclick=async()=>{
         if(!candidate||busy||saving||active!==candidate.collection||data!==candidate.draft||editVersion!==candidate.version){
           feedback.textContent='The collection or save state changed. Wait for saving to finish and choose the file again.';
           return;
         }
         if((data.metrics.length||data.periods.length)&&!window.confirm('Replace the reporting periods and metric rows in this collection?'))return;
-        data={...data,...candidate.imported};
+        const content={...data,...candidate.imported,status:'in progress'};
+        clearTimeout(saveTimer);
+        saving=true;
+        fileInput.disabled=apply.disabled=cancel.disabled=true;
+        status('saving');
+        feedback.textContent='Saving imported collection…';
+        try{
+          revision=await persistCollection(content);
+        }catch(error){
+          feedback.textContent='Import could not be saved: '+error.message;
+          status('error',error.message);
+          return;
+        }finally{
+          saving=false;
+          fileInput.disabled=apply.disabled=cancel.disabled=false;
+        }
+        data=content;
         selected=null;
+        dirty=false;
+        try{localStorage.removeItem(draftKey());}catch{}
+        status('saved','Imported collection saved');
         dialog.close();
-        changed();
         render();
+        onStatusSaved(active.document.doc_id,active.scope,content.status,content.metrics.length);
+        notify('Imported collection saved.');
       };
       dialog.showModal();
     }
