@@ -79,3 +79,6 @@
 .udcp-info-dialog dt{font-weight:700;margin-top:.75rem}
 .udcp-info-dialog dd{margin:.25rem 0 0;overflow-wrap:anywhere}
 .udcp-info-close{float:right;border:0;border-radius:.35rem;background:#edf4f7;color:#15354a;font-size:1.4rem;cursor:pointer}
+
+.udcp-dialog [data-import-preview]{max-height:13rem;overflow:auto}
+.udcp-dialog [data-import-error]{overflow-wrap:anywhere}

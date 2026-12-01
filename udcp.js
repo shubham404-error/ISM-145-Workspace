@@ -1,7 +1,104 @@
 'use strict';
 
+  const importColumns = [
+    'CID','Doc ID','Period End Date','Fiscal Year End','Period Number','Report Type',
+    'Period Type','Period Length','Period Length Type','Data Point','MSID','AOR',
+    'Parent AOR','Master','Segment Type','Value','Magnitude','Unit','Currency','Frequency','Value Type'
+  ];
+  const headerKey = value => value.trim().toLowerCase().replace(/[ _-]+/g,' ');
+  const clean = value => String(value ?? '').trim();
+
+  function importDate(value) {
+    let iso=value;
+    if (/^\d{1,6}$/.test(value) && Number(value)>60) {
+      iso=new Date(Date.UTC(1899,11,30)+Number(value)*86400000).toISOString().slice(0,10);
+    } else {
+      const us=value.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+      if(us)iso=us[3]+'-'+us[1].padStart(2,'0')+'-'+us[2].padStart(2,'0');
+    }
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(iso))return '';
+    const date=new Date(iso+'T00:00:00Z');
+    return Number.isFinite(+date)&&date.toISOString().slice(0,10)===iso?iso:'';
+  }
+
+  function prepareExcelImport(input,doc,dictionary,currencies){
+    if(!input.length)throw Error('The first sheet has no data rows.');
+    if(input.length>50000)throw Error('Import up to 50,000 spreadsheet rows at a time.');
+    const expected=importColumns.map(headerKey),found=Object.keys(input[0]).map(headerKey);
+    if(expected.length!==found.length||expected.some((key,i)=>key!==found[i])){
+      throw Error('The first row must use the 21 UDCP template columns in the order shown below.');
+    }
+    const points=new Map(dictionary.filter(p=>p.industry===doc.industry_name).map(p=>[p.data_point_id,p]));
+    const currencyCodes=new Set(currencies.map(c=>c.id));
+    const periods=new Map(), metrics=new Map(), labels=new Map();
+    input.forEach((source,index)=>{
+      const [cid,docId,endRaw,fiscalRaw,number,report,type,lengthRaw,lengthType,name,point,aor,parentAor,master,segmentType,value,magnitude,unit,currency,frequency,valueType]=Object.values(source).map(clean);
+      const fail=message=>{throw Error('Data row '+(index+1)+': '+message);};
+      if(docId!==String(doc.doc_id)||cid!==String(doc.company_id))fail('CID or Doc ID does not match the open document.');
+      const definition=points.get(point);
+      const normalizeName=s=>s.toLowerCase().replace(/\s+/g,' ');
+      if(!definition||normalizeName(name)!==normalizeName(clean(definition.data_point_name)))fail('Data Point and MSID must match the industry dictionary.');
+      const end=importDate(endRaw),fiscal=importDate(fiscalRaw);
+      if(!end||!fiscal)fail('Enter valid period and fiscal year end dates. Use YYYY-MM-DD.');
+      if(!['Current','Historical'].includes(report)||!['Annual','Quarter','Semi-Annual','Weeks','Days'].includes(type)||
+        !['0','1','2','3','4'].includes(number)||(type==='Annual')!==(number==='0')||
+        !['Months','Weeks','Days'].includes(lengthType)||!/^\d+$/.test(lengthRaw)||Number(lengthRaw)>365){
+        fail('Check Report Type, Period Type, Period Number, Period Length and Period Length Type.');
+      }
+      if(currency&&!currencyCodes.has(currency))fail('Unknown currency '+currency+'.');
+      const length=String(Number(lengthRaw)),periodKey=JSON.stringify([end,fiscal,number,report,type,length,lengthType]);
+      if(!periods.has(periodKey))periods.set(periodKey,{id:crypto.randomUUID(),end,fiscal,number,report,type,length,lengthType,currency});
+      const period=periods.get(periodKey);
+      if(period.currency!==currency)fail('Use the same currency for every row in a reporting period.');
+      const isMaster=/^(yes|true)$/i.test(master);
+      if(!isMaster&&!/^(no|false)$/i.test(master))fail('Master must be Yes or No.');
+      if(isMaster&&(parentAor||segmentType||frequency))fail('Leave Parent AOR, Segment Type and Frequency blank on Master rows.');
+      if(!isMaster&&(!aor||!parentAor||!segmentType))fail('Segment rows need AOR, Parent AOR and Segment Type.');
+      const key=JSON.stringify([point,isMaster,aor,parentAor,segmentType]);
+      if(!metrics.has(key)){
+        const row={id:crypto.randomUUID(),point,aor,segmentType,magnitude,unit,frequency,valueType,values:{},parent:null,depth:isMaster?0:null};
+        const record={row,parentAor,fail};
+        metrics.set(key,record);
+        const label=JSON.stringify([point,aor||(isMaster?definition.data_point_name:'')]);
+        if(!labels.has(label))labels.set(label,[]);
+        labels.get(label).push(record);
+      }
+      const {row}=metrics.get(key);
+      if([magnitude,unit,frequency,valueType].some((val,i)=>val!==[row.magnitude,row.unit,row.frequency,row.valueType][i]))fail('Use the same metric attributes across periods for this row.');
+      if(Object.hasOwn(row.values,period.id))fail('Duplicate metric, segment and reporting period.');
+      row.values[period.id]=value;
+    });
+    if(periods.size>100||metrics.size>5000)throw Error('The collection limit is 100 periods and 5,000 metrics or segments.');
+    for(const record of metrics.values()){
+      if(record.row.depth===0)continue;
+      const parents=labels.get(JSON.stringify([record.row.point,record.parentAor]));
+      if(parents?.length!==1)record.fail('Parent AOR must identify exactly one row with the same MSID.');
+      record.parent=parents[0];
+      record.row.parent=record.parent.row.id;
+    }
+    const children=new Map(), roots=[];
+    for(const record of metrics.values()){
+      if(!record.parent){roots.push(record);continue;}
+      if(!children.has(record.parent))children.set(record.parent,[]);
+      children.get(record.parent).push(record);
+    }
+    const ordered=[];
+    function add(record,depth){
+      if(depth>3)record.fail('Segment hierarchy exceeds four layers.');
+      record.row.depth=depth;
+      ordered.push(record.row);
+      for(const child of children.get(record)||[])add(child,depth+1);
+    }
+    for(const record of roots)add(record,0);
+    if(ordered.length!==metrics.size)throw Error('Segment hierarchy contains a circular parent reference.');
+    const result={periods:[...periods.values()],metrics:ordered};
+    if(new TextEncoder().encode(JSON.stringify({...result,status:'in progress'})).length>900000)throw Error('The imported collection exceeds the save size limit.');
+    return result;
+  }
+
+
 window.ISM_UDCP = {
-  create({ root, request, dictionary, currencies, escape, navigate, annotationUrl, methodologyUrl, draftOwner, flushGT, notify, onStatusSaved, excel }) {
+  create({ root, request, dictionary, currencies, escape, navigate, annotationUrl, methodologyUrl, draftOwner, flushGT, notify, onStatusSaved, excel, intake }) {
     const esc = value => escape(value ?? '');
     const fields = [
       ['end','Period End Date','date'], ['fiscal','Fiscal Year End','date'],
@@ -242,6 +339,63 @@ window.ISM_UDCP = {
       return !dirty;
     }
 
+    function showExcelImport(){
+      const dialog=root.querySelector('[data-editor]');
+      dialog.innerHTML=`<h2>Upload Excel collection</h2>
+        <p>Use the Collection sheet from the UDCP template as the first worksheet. Upload XLSX or CSV up to 5 MB.</p>
+        <details><summary>Required column order</summary><p>${importColumns.join(' · ')}</p></details>
+        <label>Collection file<input type="file" accept=".xlsx,.csv" data-import-file></label>
+        <p data-import-error role="status"></p>
+        <div data-import-preview></div>
+        <div class="udcp-actions"><button type="button" class="btn ghost" data-action="cancel">Cancel</button><button type="button" class="btn" data-apply-import disabled>Apply import</button></div>`;
+      const fileInput=dialog.querySelector('[data-import-file]');
+      const feedback=dialog.querySelector('[data-import-error]');
+      const preview=dialog.querySelector('[data-import-preview]');
+      const apply=dialog.querySelector('[data-apply-import]');
+      let candidate;
+      fileInput.onchange=async()=>{
+        const file=fileInput.files[0];
+        const version=editVersion;
+        const collection=active;
+        const draft=data;
+        apply.disabled=true;candidate=null;preview.innerHTML='';
+        if(!file){feedback.textContent='';return;}
+        feedback.textContent='Checking '+file.name+'…';
+        fileInput.disabled=true;
+        try{
+          if(file.size>5000000)throw Error('Maximum file size is 5 MB.');
+          let rows;
+          if(/\\.xlsx$/i.test(file.name))rows=await intake.xlsx(file,true);
+          else if(/\\.csv$/i.test(file.name))rows=intake.csv(await file.text(),true);
+          else throw Error('Choose an XLSX or CSV file.');
+          if(!dialog.open||!fileInput.isConnected||active!==collection||data!==draft||editVersion!==version)return;
+          const imported=prepareExcelImport(rows,active.document,dictionary,currencies);
+          candidate={imported,version,collection,draft};
+          const existing=data.metrics.length||data.periods.length;
+          feedback.textContent=rows.length+' data rows, '+imported.periods.length+' reporting periods, '+imported.metrics.length+' metric and segment rows.';
+          preview.innerHTML=(existing?'<p>Applying replaces the reporting periods and metric rows in this collection.</p>':'')+
+            '<p>First '+Math.min(8,imported.metrics.length)+' metric rows</p><ul>'+
+            imported.metrics.slice(0,8).map(row=>'<li>'+esc(definition(row)?.data_point_name||row.point)+(row.aor?' · '+esc(row.aor):'')+'</li>').join('')+'</ul>';
+          apply.textContent=existing?'Replace collection':'Apply import';
+          apply.disabled=false;
+        }catch(error){feedback.textContent=error.message;}
+        finally{fileInput.disabled=false;}
+      };
+      apply.onclick=()=>{
+        if(!candidate||busy||saving||active!==candidate.collection||data!==candidate.draft||editVersion!==candidate.version){
+          feedback.textContent='The collection or save state changed. Wait for saving to finish and choose the file again.';
+          return;
+        }
+        if((data.metrics.length||data.periods.length)&&!window.confirm('Replace the reporting periods and metric rows in this collection?'))return;
+        data={...data,...candidate.imported};
+        selected=null;
+        dialog.close();
+        changed();
+        render();
+      };
+      dialog.showModal();
+    }
+
     async function copyToExcel() {
       const doc=active.document;
       const parents=new Map(data.metrics.map(row=>[row.id,row]));
@@ -293,7 +447,7 @@ window.ISM_UDCP = {
       const picked=data.metrics.find(row=>row.id===selected);
       root.innerHTML=`
         <header class="udcp-heading"><div><div class="udcp-context">${active.scope==='practice'?'Practice':'Assigned'} · ${esc(doc.doc_id)}</div><h1>${esc(doc.company_name || 'UDCP collection')}</h1><small class="udcp-collection-status"></small></div>
-          <span class="udcp-save-badge" role="status" data-state="${saveState}" title="${esc(saveDetail)}">${saveLabels[saveState]}</span><div class="udcp-actions"><button data-action="back" class="btn ghost">← Overview</button>${annotation?`<a class="btn ghost" target="_blank" rel="noopener noreferrer" href="${esc(annotation)}">Open annotation ↗</a>`:''}<a class="btn ghost" target="_blank" rel="noopener noreferrer" href="${esc(methodology)}">Open methodology ↗</a><button class="btn" data-action="save">Save collection</button><button type="button" class="btn ghost" data-action="copy-excel">Copy to Excel</button><button type="button" class="btn ghost" data-action="complete">Mark as completed</button><button type="button" class="btn ghost danger" data-action="junk">Junk</button></div></header>
+          <span class="udcp-save-badge" role="status" data-state="${saveState}" title="${esc(saveDetail)}">${saveLabels[saveState]}</span><div class="udcp-actions"><button data-action="back" class="btn ghost">← Overview</button>${annotation?`<a class="btn ghost" target="_blank" rel="noopener noreferrer" href="${esc(annotation)}">Open annotation ↗</a>`:''}<a class="btn ghost" target="_blank" rel="noopener noreferrer" href="${esc(methodology)}">Open methodology ↗</a><button class="btn" data-action="save">Save collection</button><button type="button" class="btn ghost" data-action="copy-excel">Copy to Excel</button><button type="button" class="btn ghost" data-action="import-excel">Upload Excel</button><button type="button" class="btn ghost" data-action="complete">Mark as completed</button><button type="button" class="btn ghost danger" data-action="junk">Junk</button></div></header>
 
         <details class="udcp-panel udcp-meta"><summary>Document metadata</summary><div class="udcp-meta-grid">${metadata.map(([title, entries])=>{
           const populated=entries.filter(([,value])=>value && value!=='-');
@@ -436,6 +590,7 @@ window.ISM_UDCP = {
         notify(saved?'Collection marked '+collectionStatus()+'.':'Status pending. Check the save indicator and retry if needed.');
         return;
       }
+      if(action==='import-excel'){showExcelImport();return;}
       if(action==='copy-excel'){await copyToExcel();return;}
       if(action==='save')await saveLatest();
     });
